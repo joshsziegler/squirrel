@@ -73,3 +73,7 @@ Please run `make pre-commit` before committing and especially before creating me
 - [x] Multi-column (composite) foreign keys (e.g. `FOREIGN KEY (a, b) REFERENCES t (x, y)`)
 - [x] Alternative identifier quoting: `[name]` and `` `name` ``
 - [x] Quoted identifiers or string literals containing whitespace (e.g. `"first name"`, `DEFAULT 'in progress'`)
+
+# License
+
+Squirrel is released under the [MIT License](LICENSE).
