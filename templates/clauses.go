@@ -28,6 +28,8 @@ func InsertColumns(t *parser.Table, value bool) string {
 		switch {
 		case col.AutoIncrement():
 			continue // skip this column (e.g. rowid, or ID)
+		case col.IsGenerated():
+			continue // skip because SQLite computes this column and rejects writes to it
 		case col.SQLName() == "created_at":
 			continue // skip because the DB should generate this // TODO: Or should we specify datetime('now')?
 		case col.SQLName() == "updated_at":
@@ -50,6 +52,8 @@ func UpdateColumns(t *parser.Table) string {
 		switch {
 		case col.AutoIncrement():
 			continue // skip this column (e.g. rowid, or ID)
+		case col.IsGenerated():
+			continue // skip because SQLite computes this column and rejects writes to it
 		case col.SQLName() == "created_at":
 			continue // skip because Created At should not be updated
 		case col.SQLName() == "updated_at":
@@ -69,6 +73,8 @@ func UpsertUpdateColumns(t *parser.Table) string {
 		switch {
 		case col.AutoIncrement():
 			continue // skip this column (e.g. rowid, or ID)
+		case col.IsGenerated():
+			continue // skip because SQLite computes this column and rejects writes to it
 		case col.SQLName() == "created_at":
 			continue // skip because Created At should not be updated
 		case col.SQLName() == "updated_at": // Use SQLite to update this column

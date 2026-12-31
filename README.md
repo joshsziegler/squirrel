@@ -57,13 +57,13 @@ Please run `make pre-commit` before committing and especially before creating me
 - [ ] Triggers
 - [ ] Add option to include or exclude rows that have been soft-deleted (i.e. `deleted_at`)
 - [ ] Conflict clauses (e.g. `ON CONFLICT ...` on `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, and foreign keys)
-- [ ] Generated/computed columns (e.g. `total AS (qty * price) STORED`)
 - [ ] `CREATE TABLE ... AS SELECT`
 - [ ] `COLLATE`, and `ASC`/`DESC` on columns and indexed columns
 - [ ] Reject identifiers that are reserved SQLite keywords (validation currently unused)
 
 ## Done
 
+- [x] Generated/computed columns, both `STORED` and `VIRTUAL` (e.g. `total AS (qty * price) STORED`)
 - [x] Signed numeric defaults and REAL/FLOAT defaults (e.g. `DEFAULT -100`, `DEFAULT +5`, `DEFAULT -1.5`, `DEFAULT 2.5e3`)
 - [x] Multi-column `Unique` constraints (e.g. `UNIQUE (a, b)`)
 - [x] Named UNIQUE constraints (e.g. `CONSTRAINT uc_owner_channel UNIQUE (fk_owner_id, fk_channel_id)`)

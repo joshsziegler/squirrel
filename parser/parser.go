@@ -212,6 +212,7 @@ func parseColumn(tokens *Tokens, strict bool) (parsedColumn, error) {
 	// constraintName holds the name from a pending "CONSTRAINT <name>" prefix; it applies to the
 	// next constraint and is cleared once consumed.
 	constraintName := ""
+	hasDefault := false // Only used to reject a DEFAULT on a generated column.
 
 	// Name
 	c.SetSQLName(removeQuotes(tokens.Take()))
@@ -271,8 +272,16 @@ func parseColumn(tokens *Tokens, strict bool) (parsedColumn, error) {
 		} else if tokens.KeywordIs("CHECK") { // CHECK column constraint
 			pc.Checks = append(pc.Checks, CheckConstraint{Name: constraintName, Expr: parseCheckConstraint(tokens)})
 			constraintName = ""
+		} else if tokens.KeywordSeq("GENERATED", "ALWAYS", "AS") || tokens.KeywordIs("AS") {
+			if err := parseGenerated(tokens, c); err != nil {
+				return pc, err
+			}
+			constraintName = "" // no model slot for a generated-column constraint name
+		} else if tokens.KeywordIs("GENERATED") {
+			return pc, fmt.Errorf("column constraint must be 'GENERATED ALWAYS AS', not %s", tokens.NextN(3))
 		} else if tokens.KeywordIs("DEFAULT") {
 			tokens.Take()
+			hasDefault = true
 			constraintName = "" // no model slot for a DEFAULT constraint name
 			switch c.Type {
 			case INT:
@@ -324,7 +333,37 @@ func parseColumn(tokens *Tokens, strict bool) (parsedColumn, error) {
 		}
 	}
 
+	// SQLite rejects both of these. Checked after the loop because constraints may be in any order.
+	if c.IsGenerated() && c.PrimaryKey {
+		return pc, fmt.Errorf("generated column \"%s\" may not be a 'PRIMARY KEY'", c.SQLName())
+	}
+	if c.IsGenerated() && hasDefault {
+		return pc, fmt.Errorf("generated column \"%s\" may not have a 'DEFAULT'", c.SQLName())
+	}
+
 	return pc, nil
+}
+
+// parseGenerated parses a generated-column constraint for column c, assuming the Next() token is
+// "GENERATED" or "AS": [GENERATED ALWAYS] AS ( expr ) [STORED | VIRTUAL]
+// SQLite Docs: https://www.sqlite.org/gencol.html
+func parseGenerated(tokens *Tokens, c *Column) error {
+	if tokens.TakeKeyword("GENERATED") {
+		tokens.Take() // ALWAYS
+	}
+	tokens.Take() // AS
+	if tokens.Next() != "(" {
+		return fmt.Errorf("generated column \"%s\" must have a parenthesized expression after 'AS', not %s", c.SQLName(), tokens.NextN(2))
+	}
+	c.GeneratedExpr = parseParenExpr(tokens)
+	switch {
+	case tokens.TakeKeyword("STORED"):
+		c.Generated = Stored
+	default:
+		tokens.TakeKeyword("VIRTUAL") // Optional, because VIRTUAL is the default.
+		c.Generated = Virtual
+	}
+	return nil
 }
 
 // Column Type
@@ -333,6 +372,12 @@ func parseColumn(tokens *Tokens, strict bool) (parsedColumn, error) {
 // SQLite Docs: https://www.sqlite.org/datatype3.html
 // mattn/go-sqlit3 Docs: https://pkg.go.dev/github.com/mattn/go-sqlite3#hdr-Supported_Types
 func parseColumnDataType(tokens *Tokens, c *Column, strict bool) error {
+	// A generated column may omit its data type (e.g. "total AS (qty * price)"), so do not mistake
+	// the start of that constraint for a type name.
+	if tokens.KeywordIs("GENERATED") || tokens.KeywordIs("AS") {
+		c.Type = BLOB
+		return nil
+	}
 	raw := tokens.Take()
 	s := strings.ToUpper(raw) // SQLite type names are case-insensitive (e.g. integer == INTEGER).
 	switch s {
@@ -640,13 +685,19 @@ func parseCreateIndex(tokens *Tokens) error {
 	return nil
 }
 
-// parseCheckConstraint: CHECK ( expr )
+// parseCheckConstraint parses a CHECK ( expr ) constraint, returning the expression (see
+// parseParenExpr). The leading CHECK keyword is consumed.
 // See column-constraint and table-constraint
-// parseCheckConstraint parses a CHECK ( expr ) constraint, returning the expression as a
-// space-normalized token string (best-effort; nested parentheses are preserved but the outer pair
-// is not). The leading CHECK keyword is consumed.
 func parseCheckConstraint(tokens *Tokens) string {
 	tokens.Take() // CHECK
+	return parseParenExpr(tokens)
+}
+
+// parseParenExpr consumes a parenthesized expression, returning it as a space-normalized token
+// string. This is best-effort: nested parentheses are preserved but the outer pair is not, and
+// string literals lose their quotes. Returns "" without consuming anything if the next token is not
+// an opening parenthesis.
+func parseParenExpr(tokens *Tokens) string {
 	if tokens.Next() != "(" {
 		return "" // malformed; nothing to capture
 	}
@@ -654,10 +705,13 @@ func parseCheckConstraint(tokens *Tokens) string {
 	value := []string{}
 	paren := 1
 	for paren > 0 {
+		// Detect end of input by token type, not by an empty value, which an empty-string literal
+		// ('') also produces.
+		if tokens.NextType() == EOF {
+			return strings.Join(value, " ")
+		}
 		t := tokens.Take()
 		switch t {
-		case "":
-			return strings.Join(value, " ") // ran out of tokens
 		case "(":
 			paren++
 			value = append(value, t)

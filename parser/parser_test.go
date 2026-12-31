@@ -1462,6 +1462,121 @@ func TestParse(t *testing.T) {
 				},
 			},
 		},
+		{
+			// Both spellings of a generated column, with each storage kind. Constraints that follow
+			// the clause must still be applied to the column.
+			"generated columns: long form STORED and shorthand VIRTUAL",
+			`CREATE TABLE line_items (
+				qty			INTEGER NOT NULL,
+				price		INTEGER NOT NULL,
+				total		INTEGER GENERATED ALWAYS AS (qty * price) STORED NOT NULL,
+				doubled		INTEGER AS (qty * 2) VIRTUAL UNIQUE
+			)`,
+			false,
+			[]*Table{
+				{
+					sqlName: "line_items",
+					goName:  "LineItem",
+					Columns: []Column{
+						{sqlName: "qty", goName: "Qty", Type: INT, Nullable: false},
+						{sqlName: "price", goName: "Price", Type: INT, Nullable: false},
+						{sqlName: "total", goName: "Total", Type: INT, Nullable: false, Generated: Stored, GeneratedExpr: "qty * price"},
+						{sqlName: "doubled", goName: "Doubled", Type: INT, Nullable: true, Generated: Virtual, GeneratedExpr: "qty * 2"},
+					},
+					UniqueConstraints: []UniqueConstraint{{Columns: []string{"doubled"}}},
+				},
+			},
+		},
+		{
+			// SQLite treats a generated column as VIRTUAL when neither keyword is given. The clause
+			// here is also the last thing in the table, so its ')' must not close the table early.
+			"generated column defaults to VIRTUAL when the kind is omitted",
+			`CREATE TABLE users (
+				email	TEXT NOT NULL,
+				lower	TEXT AS (lower(email))
+			)`,
+			false,
+			[]*Table{
+				{
+					sqlName: "users",
+					goName:  "User",
+					Columns: []Column{
+						{sqlName: "email", goName: "Email", Type: TEXT, Nullable: false},
+						{sqlName: "lower", goName: "Lower", Type: TEXT, Nullable: true, Generated: Virtual, GeneratedExpr: "lower ( email )"},
+					},
+				},
+			},
+		},
+		{
+			// A generated column may omit its data type. "AS" / "GENERATED" must not be consumed as
+			// the type name, and the column falls back to BLOB like any other typeless column.
+			"generated columns without a data type",
+			`CREATE TABLE line_items (
+				qty		INTEGER,
+				a		AS (qty + 1) STORED,
+				b		GENERATED ALWAYS AS (qty + 2)
+			)`,
+			false,
+			[]*Table{
+				{
+					sqlName: "line_items",
+					goName:  "LineItem",
+					Columns: []Column{
+						{sqlName: "qty", goName: "Qty", Type: INT, Nullable: true},
+						{sqlName: "a", goName: "A", Type: BLOB, Nullable: true, Generated: Stored, GeneratedExpr: "qty + 1"},
+						{sqlName: "b", goName: "B", Type: BLOB, Nullable: true, Generated: Virtual, GeneratedExpr: "qty + 2"},
+					},
+				},
+			},
+		},
+		{
+			// An empty-string literal inside the expression has an empty token value, which the
+			// expression scanner once mistook for running out of tokens. The column after it must
+			// survive. Quotes are dropped from the captured expression (best-effort).
+			"generated column expression containing an empty-string literal",
+			`CREATE TABLE users (
+				nick	TEXT,
+				shown	TEXT AS (coalesce(nick, '')) STORED,
+				age		INTEGER
+			)`,
+			false,
+			[]*Table{
+				{
+					sqlName: "users",
+					goName:  "User",
+					Columns: []Column{
+						{sqlName: "nick", goName: "Nick", Type: TEXT, Nullable: true},
+						{sqlName: "shown", goName: "Shown", Type: TEXT, Nullable: true, Generated: Stored, GeneratedExpr: "coalesce ( nick ,  )"},
+						{sqlName: "age", goName: "Age", Type: INT, Nullable: true},
+					},
+				},
+			},
+		},
+		{
+			// SQLite does not allow a generated column to be a primary key, whichever order the
+			// two constraints are written in.
+			"generated column may not be a PRIMARY KEY",
+			`CREATE TABLE t ( a INTEGER, b INTEGER AS (a + 1) STORED PRIMARY KEY )`,
+			true, nil,
+		},
+		{
+			// SQLite does not allow a generated column to have a default value.
+			"generated column may not have a DEFAULT",
+			`CREATE TABLE t ( a INTEGER, b INTEGER DEFAULT 5 AS (a + 1) )`,
+			true, nil,
+		},
+		{
+			// GENERATED is only valid as the start of "GENERATED ALWAYS AS".
+			"GENERATED without ALWAYS AS is rejected",
+			`CREATE TABLE t ( a INTEGER, b INTEGER GENERATED AS (a + 1) )`,
+			true, nil,
+		},
+		{
+			// The generating expression must be parenthesized.
+			"generated column without a parenthesized expression is rejected",
+			`CREATE TABLE t ( a INTEGER, b INTEGER AS a + 1 )`,
+			true, nil,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1497,6 +1612,9 @@ func TestParseTerminates(t *testing.T) {
 			PRIMARY KEY (id, name`,
 		"unterminated parenthesized datetime DEFAULT": `CREATE TABLE foo (
 			created_at DATETIME DEFAULT (datetime('now')`,
+		"unterminated generated column expression": `CREATE TABLE foo (
+			qty INTEGER,
+			total INTEGER AS (qty * (2 + 1`,
 	}
 	for name, sql := range inputs {
 		t.Run(name, func(t *testing.T) {
