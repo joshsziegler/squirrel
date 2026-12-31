@@ -200,6 +200,31 @@ CREATE TABLE tags (
 	assertContains(t, out, "type Tag struct")
 }
 
+// TestGenerate_GeneratedColumns verifies generated (STORED and VIRTUAL) columns are read into the
+// struct but never written: they get a field with a comment naming the kind and expression, and are
+// left out of the INSERT, UPDATE, and upsert column lists because SQLite rejects writes to them.
+func TestGenerate_GeneratedColumns(t *testing.T) {
+	out := generate(t, `
+CREATE TABLE line_items (
+	id      INTEGER NOT NULL PRIMARY KEY,
+	qty     INTEGER NOT NULL,
+	price   INTEGER NOT NULL,
+	total   INTEGER NOT NULL GENERATED ALWAYS AS (qty * price) STORED,
+	doubled INTEGER NOT NULL UNIQUE AS (qty * 2) -- twice the quantity
+);
+`)
+
+	assertContains(t, out, "Total int64 `db:\"total\"` // Generated (STORED): qty * price")
+	assertContains(t, out, "Doubled int64 `db:\"doubled\"` // Unique, Generated (VIRTUAL): qty * 2, twice the quantity")
+	// Only the writable columns appear in each write statement.
+	assertContains(t, out, "INSERT INTO line_items (qty, price)\n")
+	assertContains(t, out, "VALUES (:qty, :price)\n")
+	assertContains(t, out, "SET qty=:qty, price=:price\n")
+	assertContains(t, out, "ON CONFLICT DO UPDATE SET qty=EXCLUDED.qty, price=EXCLUDED.price\n")
+	// A unique generated column can still be used to look a row up.
+	assertContains(t, out, "func LineItemGetByDoubled(")
+}
+
 // TestGenerate_CtxOnly verifies the ctx_only config flag controls whether the generated DB
 // interface includes the non-context method set (v1.8.0).
 func TestGenerate_CtxOnly(t *testing.T) {

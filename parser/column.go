@@ -6,6 +6,29 @@ import (
 	"github.com/joshsziegler/squirrel/name"
 )
 
+// GeneratedKind says whether a column is generated (computed from an expression) and, if so, how
+// SQLite stores it.
+// SQLite Docs: https://www.sqlite.org/gencol.html
+type GeneratedKind int
+
+const (
+	NotGenerated GeneratedKind = iota // An ordinary column.
+	Virtual                           // Computed when read. SQLite's default if neither keyword is given.
+	Stored                            // Computed when the row is written, and saved to disk.
+)
+
+// String returns the SQL keyword for this kind, or "" for an ordinary column.
+func (g GeneratedKind) String() string {
+	switch g {
+	case Virtual:
+		return "VIRTUAL"
+	case Stored:
+		return "STORED"
+	default:
+		return ""
+	}
+}
+
 type Column struct {
 	sqlName             string
 	goName              string
@@ -22,6 +45,13 @@ type Column struct {
 	DefaultInt    sql.NullInt64
 	DefaultFloat  sql.NullFloat64
 	DefaultBool   sql.NullBool
+
+	// Generated is set for a generated column, which the DB computes and which must never be
+	// written by INSERT or UPDATE.
+	Generated GeneratedKind
+	// GeneratedExpr is the generating expression as a space-normalized token string (best-effort,
+	// see parseParenExpr), or "" for an ordinary column.
+	GeneratedExpr string
 }
 
 func (t *Column) GoName() string  { return t.goName }
@@ -36,19 +66,9 @@ func (t *Column) GetGoType() string {
 	return t.Type.ToGo(t.Nullable)
 }
 
-// DBGenerated returns true if the database creates this column, such as row IDs, or
-// created/updates_at metadata.
-func (c *Column) DBGenerated() bool {
-	switch {
-	case c.PrimaryKey:
-		return true
-	case c.sqlName == "created_at":
-		return true
-	case c.sqlName == "updated_at":
-		return true
-	default:
-		return false
-	}
+// IsGenerated returns true if this is a generated (STORED or VIRTUAL) column.
+func (c *Column) IsGenerated() bool {
+	return c.Generated != NotGenerated
 }
 
 // AutoIncrement is true if the column explicitly defined or SQLite's deems it to be a row_id alias.

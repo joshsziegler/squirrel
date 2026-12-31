@@ -189,7 +189,8 @@ func Table(w *ShortWriter, t *parser.Table) {
 }
 
 // columnToGo converts a Column to its Go-ORM layer.
-// Adds a comment about whether this column is Unique, has a Default, and the SQL comment
+// Adds a comment about whether this column is Unique, has a Default, is Generated, and the SQL
+// comment
 func columnToGo(w *ShortWriter, c *parser.Column, t *parser.Table) {
 	commentParts := []string{}
 	if c.PrimaryKey {
@@ -222,6 +223,9 @@ func columnToGo(w *ShortWriter, c *parser.Column, t *parser.Table) {
 		commentParts = append(commentParts, fmt.Sprintf("Default: %v", c.DefaultInt.Int64))
 	case c.DefaultFloat.Valid:
 		commentParts = append(commentParts, fmt.Sprintf("Default: %v", c.DefaultFloat.Float64))
+	}
+	if c.IsGenerated() {
+		commentParts = append(commentParts, fmt.Sprintf("Generated (%s): %s", c.Generated, c.GeneratedExpr))
 	}
 	if c.Comment != "" {
 		commentParts = append(commentParts, c.Comment)
